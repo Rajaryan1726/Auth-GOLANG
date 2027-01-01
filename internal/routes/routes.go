@@ -10,7 +10,7 @@ import (
 func RegisterRoutes(authHandler *handlers.AuthHandler) *chi.Mux {
 	router := chi.NewRouter()
 
-	// Health check route
+	// Health check
 	router.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("Server is running"))
@@ -19,11 +19,14 @@ func RegisterRoutes(authHandler *handlers.AuthHandler) *chi.Mux {
 	// Authentication routes
 	router.Route("/api/v1/auth", func(r chi.Router) {
 
-		// User registration
+		// Registration
 		r.Post("/register", authHandler.Register)
 
 		// Email verification
 		r.Get("/verify-email", authHandler.VerifyEmail)
+
+		// Login
+		r.Post("/login", authHandler.Login)
 
 	})
 

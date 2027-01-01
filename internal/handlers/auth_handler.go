@@ -51,6 +51,15 @@ type UserData struct {
 	IsVerified bool      `json:"is_verified"`
 	CreatedAt  time.Time `json:"created_at"`
 }
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type LoginResponse struct {
+	Message string   `json:"message"`
+	User    UserData `json:"user"`
+}
 
 func (h *AuthHandler) Register(
 	w http.ResponseWriter,
@@ -185,4 +194,83 @@ func (h *AuthHandler) VerifyEmail(
 		</body>
 		</html>
 	`))
+}
+
+// Login Hnadler
+
+func (h *AuthHandler) Login(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	// Limit request body to 1 MB
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	// Decode JSON request
+	var req LoginRequest
+
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&req); err != nil {
+		writeError(
+			w,
+			http.StatusBadRequest,
+			"Invalid request body",
+		)
+		return
+	}
+
+	// Authenticate user
+	user, err := h.authService.Login(
+		r.Context(),
+		services.LoginInput{
+			Email:    req.Email,
+			Password: req.Password,
+		},
+	)
+
+	if err != nil {
+		if errors.Is(err, services.ErrInvalidCredentials) {
+			writeError(
+				w,
+				http.StatusUnauthorized,
+				"Invalid email or password",
+			)
+			return
+		}
+
+		if errors.Is(err, services.ErrEmailNotVerified) {
+			writeError(
+				w,
+				http.StatusForbidden,
+				"Please verify your email before logging in",
+			)
+			return
+		}
+
+		writeError(
+			w,
+			http.StatusInternalServerError,
+			"Internal server error",
+		)
+		return
+	}
+
+	// Construct safe response
+	response := LoginResponse{
+		Message: "Login successful",
+		User: UserData{
+			ID:         user.ID.Hex(),
+			Name:       user.Name,
+			Email:      user.Email,
+			Role:       user.Role,
+			IsVerified: user.IsVerified,
+			CreatedAt:  user.CreatedAt,
+		},
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	_ = json.NewEncoder(w).Encode(response)
 }

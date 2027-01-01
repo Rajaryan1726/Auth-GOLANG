@@ -17,10 +17,17 @@ import (
 var (
 	ErrEmailAlreadyExists = errors.New("email already registered")
 	ErrInvalidInput       = errors.New("invalid registration input")
+	ErrInvalidCredentials = errors.New("invalid email or password")
+	ErrEmailNotVerified   = errors.New("email not verified")
 )
 
 type RegisterInput struct {
 	Name     string
+	Email    string
+	Password string
+}
+
+type LoginInput struct {
 	Email    string
 	Password string
 }
@@ -40,6 +47,7 @@ func NewAuthService(
 	}
 }
 
+// Register creates a new user and sends a verification email.
 func (s *AuthService) Register(
 	ctx context.Context,
 	input RegisterInput,
@@ -123,4 +131,46 @@ func (s *AuthService) VerifyEmail(
 	token string,
 ) error {
 	return s.verificationService.VerifyEmail(ctx, token)
+}
+
+// Login authenticates an existing user.
+func (s *AuthService) Login(
+	ctx context.Context,
+	input LoginInput,
+) (*models.User, error) {
+
+	// Normalize email
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+
+	// Validate input
+	if email == "" || input.Password == "" {
+		return nil, ErrInvalidCredentials
+	}
+
+	// Find user by email
+	user, err := s.userRepo.FindByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, ErrInvalidCredentials
+		}
+
+		return nil, err
+	}
+
+	// Compare entered password with stored bcrypt hash
+	err = bcrypt.CompareHashAndPassword(
+		[]byte(user.PasswordHash),
+		[]byte(input.Password),
+	)
+
+	if err != nil {
+		return nil, ErrInvalidCredentials
+	}
+
+	// Check email verification status
+	if !user.IsVerified {
+		return nil, ErrEmailNotVerified
+	}
+
+	return user, nil
 }
