@@ -109,3 +109,24 @@ func (r *UserRepository) MarkVerified(
 
 	return nil
 }
+
+// FindByID retrieves a user by their unique ID.
+
+func (r *UserRepository) FindByID(
+	ctx context.Context,
+	userID bson.ObjectID,
+) (*models.User, error) {
+
+	var user models.User
+
+	err := r.collection.FindOne(
+		ctx,
+		bson.M{"_id": userID},
+	).Decode(&user)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &user, nil
+}

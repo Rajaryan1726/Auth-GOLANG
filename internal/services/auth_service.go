@@ -32,50 +32,53 @@ type LoginInput struct {
 	Password string
 }
 
+type LoginResult struct {
+	User   *models.User
+	Tokens *TokenPair
+}
+
 type AuthService struct {
 	userRepo            *repository.UserRepository
 	verificationService *VerificationService
+	tokenService        *TokenService
+	refreshTokenService *RefreshTokenService
 }
 
 func NewAuthService(
 	userRepo *repository.UserRepository,
 	verificationService *VerificationService,
+	tokenService *TokenService,
+	refreshTokenService *RefreshTokenService,
 ) *AuthService {
 	return &AuthService{
 		userRepo:            userRepo,
 		verificationService: verificationService,
+		tokenService:        tokenService,
+		refreshTokenService: refreshTokenService,
 	}
 }
 
-// Register creates a new user and sends a verification email.
 func (s *AuthService) Register(
 	ctx context.Context,
 	input RegisterInput,
 ) (*models.User, error) {
-
-	// Normalize input
 	name := strings.TrimSpace(input.Name)
 	email := strings.ToLower(strings.TrimSpace(input.Email))
 
-	// Validate name
 	if name == "" || len(name) > 100 {
 		return nil, ErrInvalidInput
 	}
 
-	// Validate email
 	parsedEmail, err := mail.ParseAddress(email)
 	if err != nil || parsedEmail.Address != email {
 		return nil, ErrInvalidInput
 	}
 
-	// Validate password
 	if len(input.Password) < 8 || len(input.Password) > 72 {
 		return nil, ErrInvalidInput
 	}
 
-	// Check whether email already exists
 	existingUser, err := s.userRepo.FindByEmail(ctx, email)
-
 	if err == nil && existingUser != nil {
 		return nil, ErrEmailAlreadyExists
 	}
@@ -84,7 +87,6 @@ func (s *AuthService) Register(
 		return nil, err
 	}
 
-	// Hash password using bcrypt
 	hashedPassword, err := bcrypt.GenerateFromPassword(
 		[]byte(input.Password),
 		bcrypt.DefaultCost,
@@ -93,7 +95,6 @@ func (s *AuthService) Register(
 		return nil, err
 	}
 
-	// Create user
 	now := time.Now().UTC()
 
 	user := &models.User{
@@ -106,13 +107,11 @@ func (s *AuthService) Register(
 		UpdatedAt:    now,
 	}
 
-	// Save user in MongoDB
 	err = s.userRepo.CreateUser(ctx, user)
 	if err != nil {
 		return nil, err
 	}
 
-	// Send verification email
 	err = s.verificationService.SendVerificationEmail(
 		ctx,
 		user.ID,
@@ -125,7 +124,6 @@ func (s *AuthService) Register(
 	return user, nil
 }
 
-// VerifyEmail verifies the user's email using the verification token.
 func (s *AuthService) VerifyEmail(
 	ctx context.Context,
 	token string,
@@ -133,44 +131,74 @@ func (s *AuthService) VerifyEmail(
 	return s.verificationService.VerifyEmail(ctx, token)
 }
 
-// Login authenticates an existing user.
 func (s *AuthService) Login(
 	ctx context.Context,
 	input LoginInput,
-) (*models.User, error) {
-
-	// Normalize email
+) (*LoginResult, error) {
 	email := strings.ToLower(strings.TrimSpace(input.Email))
 
-	// Validate input
 	if email == "" || input.Password == "" {
 		return nil, ErrInvalidCredentials
 	}
 
-	// Find user by email
 	user, err := s.userRepo.FindByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, ErrInvalidCredentials
 		}
-
 		return nil, err
 	}
 
-	// Compare entered password with stored bcrypt hash
 	err = bcrypt.CompareHashAndPassword(
 		[]byte(user.PasswordHash),
 		[]byte(input.Password),
 	)
-
 	if err != nil {
 		return nil, ErrInvalidCredentials
 	}
 
-	// Check email verification status
 	if !user.IsVerified {
 		return nil, ErrEmailNotVerified
 	}
 
-	return user, nil
+	// Generate access and refresh tokens.
+	tokens, err := s.tokenService.GenerateTokenPair(user)
+	if err != nil {
+		return nil, err
+	}
+
+	// Store only the hash of the refresh token in MongoDB.
+	err = s.refreshTokenService.StoreRefreshToken(
+		ctx,
+		user.ID,
+		tokens.RefreshToken,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &LoginResult{
+		User:   user,
+		Tokens: tokens,
+	}, nil
+}
+
+func (s *AuthService) Logout(
+	ctx context.Context,
+	refreshToken string,
+) error {
+	if refreshToken == "" {
+		return ErrInvalidRefreshToken
+	}
+
+	err := s.refreshTokenService.RevokeRefreshToken(
+		ctx,
+		refreshToken,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	return nil
 }

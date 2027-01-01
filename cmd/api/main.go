@@ -9,14 +9,14 @@ import (
 	"github.com/Rajaryan1726/go-auth-system/internal/config"
 	"github.com/Rajaryan1726/go-auth-system/internal/database"
 	"github.com/Rajaryan1726/go-auth-system/internal/handlers"
+	"github.com/Rajaryan1726/go-auth-system/internal/middleware"
 	"github.com/Rajaryan1726/go-auth-system/internal/repository"
 	"github.com/Rajaryan1726/go-auth-system/internal/routes"
 	"github.com/Rajaryan1726/go-auth-system/internal/services"
 )
 
 func main() {
-
-	// Load configuration
+	// Load application configuration.
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		log.Fatal("Configuration error:", err)
@@ -24,7 +24,7 @@ func main() {
 
 	log.Println("Application configuration loaded!")
 
-	// Connect MongoDB
+	// Connect to MongoDB Atlas.
 	client, err := database.ConnectMongoDB(cfg.MongoURI)
 	if err != nil {
 		log.Fatal(err)
@@ -42,69 +42,89 @@ func main() {
 		}
 	}()
 
-	// Select database
 	db := client.Database(cfg.DBName)
 
-	// Initialize repositories
+	// Initialize repositories.
 	userRepo := repository.NewUserRepository(db)
 	verificationRepo := repository.NewVerificationRepository(db)
+	refreshTokenRepo := repository.NewRefreshTokenRepository(db)
 
-	// Create context for index initialization
+	// Initialize MongoDB indexes.
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
 		10*time.Second,
 	)
 
-	// Initialize user indexes
 	if err := userRepo.EnsureIndexes(ctx); err != nil {
 		cancel()
 		log.Fatal("Failed to initialize user indexes:", err)
 	}
 
-	// Initialize verification indexes
 	if err := verificationRepo.EnsureIndexes(ctx); err != nil {
 		cancel()
 		log.Fatal("Failed to initialize verification indexes:", err)
+	}
+
+	if err := refreshTokenRepo.EnsureIndexes(ctx); err != nil {
+		cancel()
+		log.Fatal("Failed to initialize refresh token indexes:", err)
 	}
 
 	cancel()
 
 	log.Println("MongoDB indexes initialized successfully!")
 
-	// Initialize email service
+	// Initialize services.
 	emailService := services.NewEmailService(cfg)
 
-	// Initialize verification service
+	tokenService := services.NewTokenService(cfg)
+
 	verificationService := services.NewVerificationService(
 		verificationRepo,
 		userRepo,
 		emailService,
 	)
 
-	// Initialize authentication service
+	refreshTokenService := services.NewRefreshTokenService(
+		refreshTokenRepo,
+		tokenService,
+	)
+
 	authService := services.NewAuthService(
 		userRepo,
 		verificationService,
+		tokenService,
+		refreshTokenService,
 	)
 
-	// Initialize handler
+	// Initialize handlers.
 	authHandler := handlers.NewAuthHandler(authService)
 
-	// Initialize routes
-	router := routes.RegisterRoutes(authHandler)
+	profileHandler := handlers.NewProfileHandler(userRepo)
 
-	// Start HTTP server
+	// Initialize middleware.
+	authMiddleware := middleware.NewAuthMiddleware(tokenService)
+
+	logoutHandler := handlers.NewLogoutHandler(authService)
+
+	// Initialize routes.
+	router := routes.RegisterRoutes(
+		authHandler,
+		profileHandler,
+		logoutHandler,
+		authMiddleware,
+	)
+	// Start HTTP server.
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	log.Println("User repository initialized!")
 	log.Println("Server running on port:", cfg.Port)
 
 	if err := server.ListenAndServe(); err != nil &&
 		err != http.ErrServerClosed {
-		log.Println("Server error:", err)
+		log.Fatal("Server error:", err)
 	}
 }
