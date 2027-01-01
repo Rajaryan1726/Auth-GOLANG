@@ -26,12 +26,17 @@ type RegisterInput struct {
 }
 
 type AuthService struct {
-	userRepo *repository.UserRepository
+	userRepo            *repository.UserRepository
+	verificationService *VerificationService
 }
 
-func NewAuthService(userRepo *repository.UserRepository) *AuthService {
+func NewAuthService(
+	userRepo *repository.UserRepository,
+	verificationService *VerificationService,
+) *AuthService {
 	return &AuthService{
-		userRepo: userRepo,
+		userRepo:            userRepo,
+		verificationService: verificationService,
 	}
 }
 
@@ -76,28 +81,46 @@ func (s *AuthService) Register(
 		[]byte(input.Password),
 		bcrypt.DefaultCost,
 	)
-
 	if err != nil {
 		return nil, err
 	}
 
 	// Create user
+	now := time.Now().UTC()
+
 	user := &models.User{
 		Name:         name,
 		Email:        email,
 		PasswordHash: string(hashedPassword),
 		Role:         "user",
 		IsVerified:   false,
-		CreatedAt:    time.Now().UTC(),
-		UpdatedAt:    time.Now().UTC(),
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 
 	// Save user in MongoDB
 	err = s.userRepo.CreateUser(ctx, user)
-
 	if err != nil {
 		return nil, err
 	}
 
+	// Send verification email
+	err = s.verificationService.SendVerificationEmail(
+		ctx,
+		user.ID,
+		user.Email,
+	)
+	if err != nil {
+		return user, err
+	}
+
 	return user, nil
+}
+
+// VerifyEmail verifies the user's email using the verification token.
+func (s *AuthService) VerifyEmail(
+	ctx context.Context,
+	token string,
+) error {
+	return s.verificationService.VerifyEmail(ctx, token)
 }

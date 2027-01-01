@@ -45,23 +45,47 @@ func main() {
 	// Select database
 	db := client.Database(cfg.DBName)
 
-	// Initialize repository
+	// Initialize repositories
 	userRepo := repository.NewUserRepository(db)
+	verificationRepo := repository.NewVerificationRepository(db)
 
+	// Create context for index initialization
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
 		10*time.Second,
 	)
 
-	err = userRepo.EnsureIndexes(ctx)
-	cancel()
-
-	if err != nil {
-		log.Fatal("Failed to initialize indexes:", err)
+	// Initialize user indexes
+	if err := userRepo.EnsureIndexes(ctx); err != nil {
+		cancel()
+		log.Fatal("Failed to initialize user indexes:", err)
 	}
 
-	// Initialize service
-	authService := services.NewAuthService(userRepo)
+	// Initialize verification indexes
+	if err := verificationRepo.EnsureIndexes(ctx); err != nil {
+		cancel()
+		log.Fatal("Failed to initialize verification indexes:", err)
+	}
+
+	cancel()
+
+	log.Println("MongoDB indexes initialized successfully!")
+
+	// Initialize email service
+	emailService := services.NewEmailService(cfg)
+
+	// Initialize verification service
+	verificationService := services.NewVerificationService(
+		verificationRepo,
+		userRepo,
+		emailService,
+	)
+
+	// Initialize authentication service
+	authService := services.NewAuthService(
+		userRepo,
+		verificationService,
+	)
 
 	// Initialize handler
 	authHandler := handlers.NewAuthHandler(authService)

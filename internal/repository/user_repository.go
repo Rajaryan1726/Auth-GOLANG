@@ -9,6 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/Rajaryan1726/go-auth-system/internal/models"
+	"time"
 )
 
 type UserRepository struct {
@@ -76,6 +77,34 @@ func (r *UserRepository) EnsureIndexes(
 
 	if err != nil {
 		return fmt.Errorf("failed to create user indexes: %w", err)
+	}
+
+	return nil
+}
+
+// For User Verification
+
+func (r *UserRepository) MarkVerified(
+	ctx context.Context,
+	userID bson.ObjectID,
+) error {
+	result, err := r.collection.UpdateOne(
+		ctx,
+		bson.M{"_id": userID},
+		bson.M{
+			"$set": bson.M{
+				"is_verified": true,
+				"updated_at":  time.Now().UTC(),
+			},
+		},
+	)
+
+	if err != nil {
+		return fmt.Errorf("failed to verify user: %w", err)
+	}
+
+	if result.MatchedCount == 0 {
+		return fmt.Errorf("user not found")
 	}
 
 	return nil

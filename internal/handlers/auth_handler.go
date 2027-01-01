@@ -52,9 +52,11 @@ type UserData struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
-
-	// Limit request body size
+func (h *AuthHandler) Register(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	// Limit request body size to 1 MB
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
 	// Decode JSON request
@@ -64,7 +66,11 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body")
+		writeError(
+			w,
+			http.StatusBadRequest,
+			"Invalid request body",
+		)
 		return
 	}
 
@@ -79,26 +85,35 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
-
 		if errors.Is(err, services.ErrInvalidInput) {
-			writeError(w, http.StatusBadRequest, "Invalid registration details")
-
+			writeError(
+				w,
+				http.StatusBadRequest,
+				"Invalid registration details",
+			)
 			return
 		}
 
 		if errors.Is(err, services.ErrEmailAlreadyExists) {
-			writeError(w, http.StatusConflict, "Email already registered")
-
+			writeError(
+				w,
+				http.StatusConflict,
+				"Email already registered",
+			)
 			return
 		}
 
-		writeError(w, http.StatusInternalServerError, "Internal server error")
+		writeError(
+			w,
+			http.StatusInternalServerError,
+			"Internal server error",
+		)
 		return
 	}
 
 	// Construct safe response
 	response := RegisterResponse{
-		Message: "User registered successfully",
+		Message: "User registered successfully. Please verify your email.",
 		User: UserData{
 			ID:         user.ID.Hex(),
 			Name:       user.Name,
@@ -112,8 +127,62 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 
-	if err := json.NewEncoder(w).Encode(response); err != nil {
-		// The response status may already have been sent.
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+// VerifyEmail handles email verification requests.
+func (h *AuthHandler) VerifyEmail(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	// Extract token from URL query parameter
+	token := r.URL.Query().Get("token")
+
+	// Validate token
+	if token == "" {
+		writeError(
+			w,
+			http.StatusBadRequest,
+			"Verification token is required",
+		)
 		return
 	}
+
+	// Verify email
+	err := h.authService.VerifyEmail(r.Context(), token)
+	if err != nil {
+		if errors.Is(err, services.ErrInvalidVerificationToken) {
+			writeError(
+				w,
+				http.StatusBadRequest,
+				"Invalid or expired verification link",
+			)
+			return
+		}
+
+		writeError(
+			w,
+			http.StatusInternalServerError,
+			"Email verification failed",
+		)
+		return
+	}
+
+	// Successful verification
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+
+	_, _ = w.Write([]byte(`
+		<!DOCTYPE html>
+		<html>
+		<head>
+			<title>Email Verified</title>
+		</head>
+		<body style="font-family: Arial; text-align: center; padding: 50px;">
+			<h1 style="color: green;">Email Verified Successfully!</h1>
+			<p>Your email address has been verified.</p>
+			<p>You can now use your account.</p>
+		</body>
+		</html>
+	`))
 }
