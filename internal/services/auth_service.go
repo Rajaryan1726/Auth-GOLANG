@@ -1,0 +1,103 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"net/mail"
+	"strings"
+	"time"
+
+	"github.com/Rajaryan1726/go-auth-system/internal/models"
+	"github.com/Rajaryan1726/go-auth-system/internal/repository"
+
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"golang.org/x/crypto/bcrypt"
+)
+
+var (
+	ErrEmailAlreadyExists = errors.New("email already registered")
+	ErrInvalidInput       = errors.New("invalid registration input")
+)
+
+type RegisterInput struct {
+	Name     string
+	Email    string
+	Password string
+}
+
+type AuthService struct {
+	userRepo *repository.UserRepository
+}
+
+func NewAuthService(userRepo *repository.UserRepository) *AuthService {
+	return &AuthService{
+		userRepo: userRepo,
+	}
+}
+
+func (s *AuthService) Register(
+	ctx context.Context,
+	input RegisterInput,
+) (*models.User, error) {
+
+	// Normalize input
+	name := strings.TrimSpace(input.Name)
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+
+	// Validate name
+	if name == "" || len(name) > 100 {
+		return nil, ErrInvalidInput
+	}
+
+	// Validate email
+	parsedEmail, err := mail.ParseAddress(email)
+	if err != nil || parsedEmail.Address != email {
+		return nil, ErrInvalidInput
+	}
+
+	// Validate password
+	if len(input.Password) < 8 || len(input.Password) > 72 {
+		return nil, ErrInvalidInput
+	}
+
+	// Check whether email already exists
+	existingUser, err := s.userRepo.FindByEmail(ctx, email)
+
+	if err == nil && existingUser != nil {
+		return nil, ErrEmailAlreadyExists
+	}
+
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, err
+	}
+
+	// Hash password using bcrypt
+	hashedPassword, err := bcrypt.GenerateFromPassword(
+		[]byte(input.Password),
+		bcrypt.DefaultCost,
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	// Create user
+	user := &models.User{
+		Name:         name,
+		Email:        email,
+		PasswordHash: string(hashedPassword),
+		Role:         "user",
+		IsVerified:   false,
+		CreatedAt:    time.Now().UTC(),
+		UpdatedAt:    time.Now().UTC(),
+	}
+
+	// Save user in MongoDB
+	err = s.userRepo.CreateUser(ctx, user)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return user, nil
+}
