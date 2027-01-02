@@ -48,6 +48,7 @@ func main() {
 	userRepo := repository.NewUserRepository(db)
 	verificationRepo := repository.NewVerificationRepository(db)
 	refreshTokenRepo := repository.NewRefreshTokenRepository(db)
+	passwordResetRepo := repository.NewPasswordResetRepository(db)
 
 	// Initialize MongoDB indexes.
 	ctx, cancel := context.WithTimeout(
@@ -70,6 +71,11 @@ func main() {
 		log.Fatal("Failed to initialize refresh token indexes:", err)
 	}
 
+	if err := passwordResetRepo.EnsureIndexes(ctx); err != nil {
+		cancel()
+		log.Fatal("Failed to initialize password reset indexes:", err)
+	}
+
 	cancel()
 
 	log.Println("MongoDB indexes initialized successfully!")
@@ -90,30 +96,44 @@ func main() {
 		tokenService,
 	)
 
+	passwordResetService := services.NewPasswordResetService(
+		passwordResetRepo,
+		userRepo,
+		emailService,
+	)
+
 	authService := services.NewAuthService(
 		userRepo,
 		verificationService,
 		tokenService,
 		refreshTokenService,
+		passwordResetService,
 	)
 
+	// Initialize handlers.
 	// Initialize handlers.
 	authHandler := handlers.NewAuthHandler(authService)
 
 	profileHandler := handlers.NewProfileHandler(userRepo)
 
+	passwordResetHandler := handlers.NewPasswordResetHandler(authService)
+
 	// Initialize middleware.
 	authMiddleware := middleware.NewAuthMiddleware(tokenService)
 
 	logoutHandler := handlers.NewLogoutHandler(authService)
+	changePasswordHandler := handlers.NewChangePasswordHandler(authService)
 
 	// Initialize routes.
 	router := routes.RegisterRoutes(
 		authHandler,
 		profileHandler,
 		logoutHandler,
+		changePasswordHandler,
+		passwordResetHandler,
 		authMiddleware,
 	)
+
 	// Start HTTP server.
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,

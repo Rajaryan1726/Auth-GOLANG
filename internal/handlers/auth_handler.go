@@ -26,6 +26,10 @@ type AuthHandler struct {
 	authService *services.AuthService
 }
 
+type ResendVerificationRequest struct {
+	Email string `json:"email"`
+}
+
 func NewAuthHandler(authService *services.AuthService) *AuthHandler {
 	return &AuthHandler{
 		authService: authService,
@@ -252,4 +256,59 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(response)
+}
+
+// ResendVerification handles requests to resend verification emails.
+func (h *AuthHandler) ResendVerification(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	// Limit request body to 1 MB.
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+	var req ResendVerificationRequest
+
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&req); err != nil {
+		writeError(
+			w,
+			http.StatusBadRequest,
+			"Invalid request body",
+		)
+		return
+	}
+
+	// Request a new verification email.
+	err := h.authService.ResendVerificationEmail(
+		r.Context(),
+		req.Email,
+	)
+
+	if err != nil {
+		if errors.Is(err, services.ErrInvalidInput) {
+			writeError(
+				w,
+				http.StatusBadRequest,
+				"Please provide a valid email address",
+			)
+			return
+		}
+
+		writeError(
+			w,
+			http.StatusInternalServerError,
+			"Failed to process verification request",
+		)
+		return
+	}
+
+	// Generic response prevents email enumeration.
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"message": "If an account exists and requires verification, a verification email will be sent.",
+	})
 }

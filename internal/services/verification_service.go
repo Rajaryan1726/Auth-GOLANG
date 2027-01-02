@@ -14,6 +14,7 @@ import (
 	"github.com/Rajaryan1726/go-auth-system/internal/repository"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 var ErrInvalidVerificationToken = errors.New("invalid or expired verification token")
@@ -113,4 +114,34 @@ func (s *VerificationService) VerifyEmail(
 	}
 
 	return nil
+}
+
+// ResendVerificationEmail sends a new verification email
+// if the account exists and has not yet been verified.
+func (s *VerificationService) ResendVerificationEmail(
+	ctx context.Context,
+	email string,
+) error {
+	user, err := s.userRepo.FindByEmail(ctx, email)
+
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			// Do not reveal whether the email exists.
+			return nil
+		}
+
+		return fmt.Errorf("failed to find user: %w", err)
+	}
+
+	// No need to send another email to verified users.
+	if user.IsVerified {
+		return nil
+	}
+
+	// Generate and send a fresh verification token.
+	return s.SendVerificationEmail(
+		ctx,
+		user.ID,
+		user.Email,
+	)
 }

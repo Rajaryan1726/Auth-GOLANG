@@ -136,3 +136,16 @@ func (s *RefreshTokenService) RevokeRefreshToken(
 
 	return nil
 }
+
+// RevokeAllUserRefreshTokens revokes every refresh token belonging to a user.
+func (s *RefreshTokenService) RevokeAllUserRefreshTokens(
+	ctx context.Context,
+	userID bson.ObjectID,
+) error {
+	err := s.refreshTokenRepo.DeleteAllByUserID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("failed to revoke user's refresh tokens: %w", err)
+	}
+
+	return nil
+}

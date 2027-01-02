@@ -105,3 +105,20 @@ func (r *RefreshTokenRepository) EnsureIndexes(
 
 	return nil
 }
+
+// DeleteAllByUserID revokes all refresh tokens belonging to a user.
+func (r *RefreshTokenRepository) DeleteAllByUserID(
+	ctx context.Context,
+	userID bson.ObjectID,
+) error {
+	_, err := r.collection.DeleteMany(
+		ctx,
+		bson.M{"user_id": userID},
+	)
+
+	if err != nil {
+		return fmt.Errorf("failed to revoke all refresh tokens: %w", err)
+	}
+
+	return nil
+}
